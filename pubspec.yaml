@@ -11,7 +11,9 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # version: 1.0.2+3
 # Gene - Nov, 24, 2026: Bump version to 1.0.4+5 (MSIX 1.0.4.0) for update banner fix, Store update compliance, and reliability enhancements.
 # version: 1.0.3+4
-version: 1.0.4+5
+# Gene - Dec, 26, 2026: bump to 2.0.0+6 for native telemetry, bidirectional alarms, insights, and dual-mode UI
+# version: 1.0.4+5
+version: 2.0.0+6
 
 environment:
   sdk: ^3.13.2
@@ -29,6 +31,8 @@ dependencies:
   file_picker: ^13.1.0
   # Gene - Oct, 07, 2026: Added path_provider to persist custom alarm sounds inside App Sandbox container
   path_provider: ^2.1.5
+  # Gene - Dec, 26, 2026: verify SHA-256 checksums on downloaded update archives
+  crypto: ^3.0.6
 
 dev_dependencies:
   flutter_test:

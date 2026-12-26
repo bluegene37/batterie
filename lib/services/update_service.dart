@@ -3,18 +3,25 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+// Gene - Dec, 26, 2026: add SHA-256 verification via crypto and dynamic bundle version lookup
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import '../models/update_info.dart';
+import 'native_platform_service.dart';
 
 class UpdateService {
   static const String defaultRepo = 'bluegene37/batterie';
   // Gene - Nov, 24, 2026: Bump currentAppVersion to 1.0.4 to match pubspec.yaml release version.
   // static const String currentAppVersion = '1.0.3';
-  static const String currentAppVersion = '1.0.4';
+  // Gene - Dec, 26, 2026: bump fallback version to 2.0.0 and read live version from native bundle when available
+  // static const String currentAppVersion = '1.0.4';
+  static const String currentAppVersion = '2.0.0';
 
   final String repo;
   final String currentVersion;
   final HttpClient? _customHttpClient;
+  final NativePlatformService? _nativePlatform;
+  final bool _useNativeVersion;
 
   // Gene - Oct 24, 2026: Suppressed prefer_initializing_formals to retain clear public parameter name customHttpClient. Preserved previous constructor below.
   // UpdateService({
@@ -22,11 +29,44 @@ class UpdateService {
   //   this.currentVersion = currentAppVersion,
   //   HttpClient? customHttpClient,
   // }) : _customHttpClient = customHttpClient;
+  // Gene - Dec, 26, 2026: inject NativePlatformService for dynamic bundle version lookup
   UpdateService({
     this.repo = defaultRepo,
-    this.currentVersion = currentAppVersion,
+    String? currentVersion,
     HttpClient? customHttpClient,
-  }) : _customHttpClient = customHttpClient; // ignore: prefer_initializing_formals
+    NativePlatformService? nativePlatform,
+  })  : currentVersion = currentVersion ?? currentAppVersion,
+        _useNativeVersion = currentVersion == null,
+        _customHttpClient = customHttpClient,
+        _nativePlatform = nativePlatform;
+
+  Future<String> resolveCurrentVersion() async {
+    if (!_useNativeVersion) return currentVersion;
+    final info = await _nativePlatform?.getAppVersion();
+    if (info != null && info.version.isNotEmpty) {
+      return info.version;
+    }
+    return currentVersion;
+  }
+
+  static String? parseSha256Sums(String content, String fileName) {
+    final target = fileName.toLowerCase();
+    for (final rawLine in content.split('\n')) {
+      final line = rawLine.trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final match = RegExp(r'^([a-fA-F0-9]{64})\s+\*?(.+)$').firstMatch(line);
+      if (match == null) continue;
+      final hash = match.group(1)!.toLowerCase();
+      final name = match.group(2)!.trim().split(RegExp(r'[\\/]')).last.toLowerCase();
+      if (name == target) return hash;
+    }
+    return null;
+  }
+
+  static Future<bool> verifyFileSha256(File file, String expectedHex) async {
+    final digest = await sha256.bind(file.openRead()).first;
+    return digest.toString().toLowerCase() == expectedHex.trim().toLowerCase();
+  }
 
   HttpClient _createHttpClient() {
     final client = _customHttpClient ?? HttpClient();
@@ -138,7 +178,8 @@ class UpdateService {
         isStoreBuild: isStoreBuild,
       );
 
-      if (isNewerVersion(currentVersion, updateInfo.version)) {
+      final activeVersion = await resolveCurrentVersion();
+      if (isNewerVersion(activeVersion, updateInfo.version)) {
         return updateInfo;
       }
       return null;
@@ -212,6 +253,28 @@ class UpdateService {
 
       await sink.flush();
       await sink.close();
+
+      // Gene - Dec, 26, 2026: verify SHA-256 digest when release publishes SHA256SUMS.txt
+      final sumsUrl = updateInfo.checksumsUrl;
+      if (sumsUrl != null && sumsUrl.isNotEmpty) {
+        final sumsReq = await client.getUrl(Uri.parse(sumsUrl));
+        sumsReq.headers.set('User-Agent', 'Batterie-App-Updater');
+        final sumsRes = await sumsReq.close();
+        if (sumsRes.statusCode == HttpStatus.ok) {
+          final sumsBody = await sumsRes.transform(utf8.decoder).join();
+          final expected = parseSha256Sums(sumsBody, fileName);
+          if (expected != null) {
+            final valid = await verifyFileSha256(targetFile, expected);
+            if (!valid) {
+              await targetFile.delete();
+              throw Exception('Checksum verification failed for $fileName.');
+            }
+          }
+        } else {
+          await sumsRes.drain<void>();
+        }
+      }
+
       onProgress?.call(1.0);
       return targetFile;
     } finally {
@@ -291,24 +354,51 @@ class UpdateService {
     final scriptPath = '${tempDir.path}/apply_update.sh';
     final scriptFile = File(scriptPath);
 
+    // Gene - Dec, 26, 2026: add atomic .bak backup and rollback if bundle copy fails on macOS
+    // final scriptContent = '''#!/usr/bin/env bash
+    // # Wait for main application process ($pid) to exit
+    // while kill -0 $pid 2>/dev/null; do
+    //   sleep 0.4
+    // done
+    //
+    // # Replace current application bundle with updated version
+    // rm -rf "$targetAppPath"
+    // cp -R "$newAppPath" "$targetAppPath"
+    //
+    // # Strip quarantine attributes if needed
+    // xattr -cr "$targetAppPath" 2>/dev/null || true
+    //
+    // # Relaunch updated application
+    // open -n "$targetAppPath"
+    //
+    // # Clean up staging files
+    // rm -rf "${tempDir.path}"
+    // ''';
+    final backupPath = '$targetAppPath.bak';
     final scriptContent = '''#!/usr/bin/env bash
-# Wait for main application process ($pid) to exit
-while kill -0 $pid 2>/dev/null; do
+set -e
+# Wait up to 30s for main application process ($pid) to exit
+for _ in \$(seq 1 75); do
+  if ! kill -0 $pid 2>/dev/null; then
+    break
+  fi
   sleep 0.4
 done
 
-# Replace current application bundle with updated version
-rm -rf "$targetAppPath"
-cp -R "$newAppPath" "$targetAppPath"
+rm -rf "$backupPath"
+mv "$targetAppPath" "$backupPath"
 
-# Strip quarantine attributes if needed
-xattr -cr "$targetAppPath" 2>/dev/null || true
-
-# Relaunch updated application
-open -n "$targetAppPath"
-
-# Clean up staging files
-rm -rf "${tempDir.path}"
+if cp -R "$newAppPath" "$targetAppPath"; then
+  xattr -cr "$targetAppPath" 2>/dev/null || true
+  rm -rf "$backupPath"
+  open -n "$targetAppPath"
+  rm -rf "${tempDir.path}"
+else
+  rm -rf "$targetAppPath"
+  mv "$backupPath" "$targetAppPath"
+  open -n "$targetAppPath"
+  exit 1
+fi
 ''';
 
     await scriptFile.writeAsString(scriptContent);
@@ -354,15 +444,30 @@ rm -rf "${tempDir.path}"
     final scriptPath = '${tempDir.path}\\apply_update.bat';
     final scriptFile = File(scriptPath);
 
+    // Gene - Dec, 26, 2026: verify xcopy exit code before cleaning up staging files on Windows
+    // final scriptContent = '''@echo off
+    // timeout /t 1 /nobreak >nul
+    // taskkill /F /PID $pid >nul 2>&1
+    // timeout /t 1 /nobreak >nul
+    //
+    // xcopy "${extractDir.path}\\*" "$targetDir\\" /E /Y /I /Q >nul
+    //
+    // start "" "$currentExe"
+    //
+    // rd /s /q "${tempDir.path}" >nul 2>&1
+    // ''';
     final scriptContent = '''@echo off
 timeout /t 1 /nobreak >nul
 taskkill /F /PID $pid >nul 2>&1
 timeout /t 1 /nobreak >nul
 
 xcopy "${extractDir.path}\\*" "$targetDir\\" /E /Y /I /Q >nul
+if errorlevel 1 (
+  start "" "$currentExe"
+  exit /b 1
+)
 
 start "" "$currentExe"
-
 rd /s /q "${tempDir.path}" >nul 2>&1
 ''';
 

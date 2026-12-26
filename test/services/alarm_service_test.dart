@@ -161,6 +161,29 @@ void main() {
       expect(fakePlayer.lastPlayedSource, isA<AssetSource>());
       expect((fakePlayer.lastPlayedSource as AssetSource).path, equals('sounds/siren.wav'));
     });
+
+    // Gene - Dec, 26, 2026: verify new Batterie 2.0 WAV presets and stale completion token protection
+    test('Resolves chime, sonar, and klaxon presets and ignores stale completions', () async {
+      expect(AlarmService.resolveAssetPath('chime'), equals('assets/sounds/chime.wav'));
+      expect(AlarmService.resolveAssetPath('sonar'), equals('assets/sounds/sonar.wav'));
+      expect(AlarmService.resolveAssetPath('klaxon'), equals('assets/sounds/klaxon.wav'));
+
+      final fakePlayer = FakeAudioPlayer();
+      final service = AlarmService(player: fakePlayer);
+      int completeCount = 0;
+
+      await service.startAlarm(
+        soundType: 'sonar',
+        repeatCount: 1,
+        onComplete: () => completeCount++,
+      );
+      await service.stopAlarm();
+
+      // Late completion after stop must be ignored
+      fakePlayer.triggerComplete();
+      await pumpEventQueue();
+      expect(completeCount, equals(0));
+    });
   });
 }
 

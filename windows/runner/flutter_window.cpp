@@ -25,6 +25,10 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  // Gene - Dec, 26, 2026: attach first-party native channel to Flutter engine
+  native_channel_ = std::make_unique<BatterieNativeChannel>();
+  native_channel_->Register(flutter_controller_->engine()->messenger(),
+                            GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -40,6 +44,8 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  // Gene - Dec, 26, 2026: tear down native channel before destroying controller
+  native_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -64,6 +70,19 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
+      break;
+    // Gene - Dec, 26, 2026: push instant OS power and sleep/wake events to Flutter
+    case WM_POWERBROADCAST:
+      if (native_channel_) {
+        if (wparam == PBT_APMPOWERSTATUSCHANGE) {
+          native_channel_->EmitSystemEvent("powerChanged");
+        } else if (wparam == PBT_APMRESUMEAUTOMATIC ||
+                   wparam == PBT_APMRESUMESUSPEND) {
+          native_channel_->EmitSystemEvent("systemWake");
+        } else if (wparam == PBT_APMSUSPEND) {
+          native_channel_->EmitSystemEvent("systemSleep");
+        }
+      }
       break;
   }
 

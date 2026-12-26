@@ -7,6 +7,8 @@
 #include <memory>
 
 #include "win32_window.h"
+// Gene - Dec, 26, 2026: include native channel bridge for Windows telemetry and power events
+#include "native_channel.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -28,6 +30,9 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // Gene - Dec, 26, 2026: native channel member attached to Flutter engine
+  std::unique_ptr<BatterieNativeChannel> native_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

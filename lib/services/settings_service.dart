@@ -10,7 +10,33 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// Gene - Dec, 26, 2026: persist Quiet Hours, menu bar mode, mute override, window mode, and safe JSON import/export
+import '../models/quiet_hours_config.dart';
 import '../models/threshold_rule.dart';
+
+class ImportedSettings {
+  final List<ThresholdRule> thresholds;
+  final double volume;
+  final String defaultSound;
+  final int snoozeMinutes;
+  final int repeatCount;
+  final ThemeMode themeMode;
+  final QuietHoursConfig quietHours;
+  final MenuBarDisplayMode menuBarDisplayMode;
+  final bool criticalMuteOverride;
+
+  const ImportedSettings({
+    required this.thresholds,
+    required this.volume,
+    required this.defaultSound,
+    required this.snoozeMinutes,
+    required this.repeatCount,
+    required this.themeMode,
+    required this.quietHours,
+    required this.menuBarDisplayMode,
+    required this.criticalMuteOverride,
+  });
+}
 
 class SettingsService {
   static const String _keyThresholds = 'threshold_rules';
@@ -22,6 +48,11 @@ class SettingsService {
   static const String _keyThemeMode = 'app_theme_mode';
   // Gene - Oct 24, 2026: Added persistence key for auto-update enabled toggle.
   static const String _keyAutoUpdate = 'app_auto_update_enabled';
+  // Gene - Dec, 26, 2026: added keys for Batterie 2.0 preferences
+  static const String _keyQuietHours = 'app_quiet_hours';
+  static const String _keyMenuBarMode = 'app_menu_bar_mode';
+  static const String _keyCriticalMuteOverride = 'alarm_critical_mute_override';
+  static const String _keyExpandedWindow = 'app_expanded_window_mode';
 
   static const List<ThresholdRule> defaultThresholds = [
     ThresholdRule(
@@ -247,5 +278,133 @@ class SettingsService {
   Future<void> saveAutoUpdateEnabled(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyAutoUpdate, enabled);
+  }
+
+  // Gene - Dec, 26, 2026: Quiet Hours, menu bar display mode, mute override, and window mode persistence
+  Future<QuietHoursConfig> loadQuietHours() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_keyQuietHours);
+    if (raw == null || raw.isEmpty) return const QuietHoursConfig();
+    try {
+      return QuietHoursConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return const QuietHoursConfig();
+    }
+  }
+
+  Future<void> saveQuietHours(QuietHoursConfig config) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyQuietHours, jsonEncode(config.toJson()));
+  }
+
+  Future<MenuBarDisplayMode> loadMenuBarDisplayMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    return MenuBarDisplayMode.fromName(prefs.getString(_keyMenuBarMode));
+  }
+
+  Future<void> saveMenuBarDisplayMode(MenuBarDisplayMode mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyMenuBarMode, mode.name);
+  }
+
+  Future<bool> loadCriticalMuteOverride() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyCriticalMuteOverride) ?? false;
+  }
+
+  Future<void> saveCriticalMuteOverride(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyCriticalMuteOverride, enabled);
+  }
+
+  Future<bool> loadExpandedWindowMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyExpandedWindow) ?? false;
+  }
+
+  Future<void> saveExpandedWindowMode(bool expanded) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyExpandedWindow, expanded);
+  }
+
+  /// Exports settings as share-safe JSON, omitting webhooks, shell commands, and local custom file paths.
+  static String exportSettingsJson({
+    required List<ThresholdRule> thresholds,
+    required double volume,
+    required String defaultSound,
+    required int snoozeMinutes,
+    required int repeatCount,
+    required ThemeMode themeMode,
+    required QuietHoursConfig quietHours,
+    required MenuBarDisplayMode menuBarDisplayMode,
+    required bool criticalMuteOverride,
+  }) {
+    final safeRules = thresholds.map((r) {
+      final map = r.toJson(includeAutomation: false);
+      // Omit machine-local custom sound paths so exported files stay clean and portable.
+      map['customSoundPath'] = null;
+      return map;
+    }).toList();
+
+    return const JsonEncoder.withIndent('  ').convert({
+      'app': 'batterie',
+      'schemaVersion': 2,
+      'thresholds': safeRules,
+      'volume': volume.clamp(0.0, 1.0),
+      'defaultSound': defaultSound,
+      'snoozeMinutes': snoozeMinutes,
+      'repeatCount': repeatCount,
+      'themeMode': themeMode.name,
+      'quietHours': quietHours.toJson(),
+      'menuBarDisplayMode': menuBarDisplayMode.name,
+      'criticalMuteOverride': criticalMuteOverride,
+    });
+  }
+
+  static ImportedSettings parseImportedSettings(String rawJson) {
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Settings file must contain a JSON object');
+    }
+
+    final rawRules = decoded['thresholds'];
+    final rules = <ThresholdRule>[];
+    if (rawRules is List) {
+      for (final item in rawRules) {
+        if (item is Map<String, dynamic>) {
+          final parsed = ThresholdRule.fromJson(item);
+          // Strip automation fields on import too so untrusted configs cannot run commands silently.
+          rules.add(parsed.copyWith(
+            clearWebhookUrl: true,
+            clearShellCommand: true,
+          ));
+        }
+      }
+    }
+
+    final themeRaw = decoded['themeMode'] as String?;
+    final themeMode = switch (themeRaw) {
+      'dark' => ThemeMode.dark,
+      'system' => ThemeMode.system,
+      _ => ThemeMode.light,
+    };
+
+    final quietRaw = decoded['quietHours'];
+    final quietHours = quietRaw is Map<String, dynamic>
+        ? QuietHoursConfig.fromJson(quietRaw)
+        : const QuietHoursConfig();
+
+    return ImportedSettings(
+      thresholds: rules.isEmpty ? List.from(defaultThresholds) : rules,
+      volume: ((decoded['volume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0),
+      defaultSound: decoded['defaultSound'] as String? ?? 'siren',
+      snoozeMinutes: ((decoded['snoozeMinutes'] as num?)?.toInt() ?? 5).clamp(1, 60),
+      repeatCount: ((decoded['repeatCount'] as num?)?.toInt() ?? 3).clamp(0, 20),
+      themeMode: themeMode,
+      quietHours: quietHours,
+      menuBarDisplayMode:
+          MenuBarDisplayMode.fromName(decoded['menuBarDisplayMode'] as String?),
+      criticalMuteOverride: decoded['criticalMuteOverride'] as bool? ?? false,
+    );
   }
 }

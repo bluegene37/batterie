@@ -20,6 +20,8 @@ class UpdateInfo {
   final int? assetSize;
   final DateTime? publishedAt;
   final bool isStoreBuild;
+  // Gene - Dec, 26, 2026: store optional SHA256SUMS.txt download URL from GitHub Release assets
+  final String? checksumsUrl;
 
   const UpdateInfo({
     required this.version,
@@ -31,6 +33,7 @@ class UpdateInfo {
     this.assetSize,
     this.publishedAt,
     this.isStoreBuild = false,
+    this.checksumsUrl,
   });
 
   /// Factory constructor to parse GitHub Release API JSON response.
@@ -56,6 +59,17 @@ class UpdateInfo {
     String assetUrl = '';
     String assetName = '';
     int? assetSize;
+    String? checksumsUrl;
+
+    for (final asset in assetsList) {
+      if (asset is Map<String, dynamic>) {
+        final name = (asset['name'] as String? ?? '').toLowerCase();
+        if (name == 'sha256sums.txt' || name == 'checksums.txt') {
+          checksumsUrl = asset['browser_download_url'] as String?;
+          break;
+        }
+      }
+    }
 
     if (isMacOS) {
       // For macOS, prefer the .zip bundle for smooth in-place replacement, fallback to .dmg
@@ -116,6 +130,7 @@ class UpdateInfo {
       assetSize: assetSize,
       publishedAt: publishedAt,
       isStoreBuild: isStoreBuild,
+      checksumsUrl: checksumsUrl,
     );
   }
 

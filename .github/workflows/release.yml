@@ -289,6 +289,14 @@ jobs:
             echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
           fi
 
+      # Gene - Dec, 26, 2026: publish SHA256SUMS.txt so the in-app updater verifies download integrity before installing
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          cd release_assets
+          sha256sum batterie-macos.dmg batterie-macos.zip batterie-windows-x64.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -301,6 +309,7 @@ jobs:
             release_assets/batterie-macos.dmg
             release_assets/batterie-macos.zip
             release_assets/batterie-windows-x64.zip
+            release_assets/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

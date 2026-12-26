@@ -160,6 +160,32 @@ void main() {
       controller.dispose();
     });
 
+    // Gene - Dec, 26, 2026: verify onQuitForUpdate fires once non-DMG installer spawns so macOS swap does not hang
+    test('installUpdate triggers onQuitForUpdate after zip updater spawns', () async {
+      final fakeUpdate = UpdateInfo(
+        version: '2.1.0',
+        tagName: 'v2.1.0',
+        releaseUrl: 'https://example.com',
+        assetUrl: 'https://example.com/batterie-macos.zip',
+        assetName: 'batterie-macos.zip',
+      );
+      final updateService = FakeUpdateService(nextUpdate: fakeUpdate);
+      final controller = BatteryAlarmController(
+        updateService: updateService,
+        alarmService: FakeAlarmService(),
+        settingsService: SettingsService(),
+      );
+      bool quitCalled = false;
+      controller.onQuitForUpdate = () => quitCalled = true;
+
+      await controller.init();
+      await controller.checkForUpdates();
+      await controller.installUpdate();
+
+      expect(quitCalled, isTrue);
+      controller.dispose();
+    });
+
     test('setAutoUpdateEnabled saves preference and auto-installs if update is waiting', () async {
       final fakeUpdate = UpdateInfo(
         version: '1.0.4',

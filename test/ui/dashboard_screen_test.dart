@@ -14,12 +14,15 @@ import 'package:batterie/services/update_service.dart';
 import 'package:batterie/ui/dashboard_screen.dart';
 
 class MockAlarmService extends AlarmService {
+  // Gene - Dec, 26, 2026: match new escalateVolume and overrideSystemMute optional params
   @override
   Future<void> startAlarm({
     required String soundType,
     String? customPath,
     double volume = 1.0,
     int repeatCount = 0,
+    bool escalateVolume = false,
+    bool overrideSystemMute = false,
     VoidCallback? onComplete,
   }) async {}
 
@@ -28,11 +31,11 @@ class MockAlarmService extends AlarmService {
 }
 
 class FakeTrayWindowService extends TrayWindowService {
-  double? reportedHeight;
+  bool? lastExpandedMode;
 
   @override
-  Future<void> updateContentHeight(double contentHeight) async {
-    reportedHeight = contentHeight;
+  Future<void> setWindowMode(bool expanded) async {
+    lastExpandedMode = expanded;
   }
 }
 
@@ -47,7 +50,7 @@ class FakeDashboardUpdateService extends UpdateService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('DashboardScreen renders battery info, thresholds, and controls', (tester) async {
+  testWidgets('DashboardScreen renders wide cockpit telemetry, thresholds, settings, and takeover', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final mockAlarm = MockAlarmService();
     final settingsService = SettingsService();
@@ -61,6 +64,93 @@ void main() {
       percentage: 75,
       isCharging: false,
       source: PowerSource.battery,
+      powerWatts: -12.4,
+      healthPercent: 92,
+      cycleCount: 150,
+      temperatureCelsius: 33.2,
+    ));
+
+    // Default test viewport is 800x600 (>= 720px -> Expanded 2-column cockpit)
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DashboardScreen(
+          controller: controller,
+          onMinimizeToTray: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Left live telemetry column
+    expect(find.text('75%'), findsOneWidget);
+    expect(find.textContaining('Discharging'), findsWidgets);
+    expect(find.text('92%'), findsOneWidget);
+    expect(find.text('150'), findsOneWidget);
+    expect(find.text('33.2°C'), findsOneWidget);
+
+    // Right column defaults to Alarms tab
+    expect(find.text('Alarm Thresholds'), findsOneWidget);
+    expect(find.text('Add Threshold'), findsOneWidget);
+
+    // Switch to Settings tab
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alarm Sound & Volume'), findsOneWidget);
+    expect(find.text('Test Alarm'), findsOneWidget);
+    expect(find.text('Quiet Hours'), findsOneWidget);
+
+    // Switch back to Alarms tab
+    await tester.tap(find.text('Alarms'));
+    await tester.pumpAndSettle();
+
+    // Verify no ringing banner when idle
+    expect(find.text('BATTERY ALARM TRIGGERED!'), findsNothing);
+
+    // Simulate battery dropping to 20%
+    controller.evaluateBattery(const BatteryInfo(
+      percentage: 20,
+      isCharging: false,
+      source: PowerSource.battery,
+    ));
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    // Verify the alarm takeover replaces the dashboard.
+    expect(find.text('BATTERY ALARM TRIGGERED!'), findsOneWidget);
+    expect(find.text('Snooze (5m)'), findsOneWidget);
+    expect(find.text('Dismiss'), findsOneWidget);
+    expect(find.text('20%'), findsOneWidget);
+    expect(find.text('Alarm Thresholds'), findsNothing);
+
+    // Dismiss returns to the normal dashboard.
+    await tester.tap(find.text('Dismiss'));
+    await tester.pumpAndSettle();
+    expect(find.text('BATTERY ALARM TRIGGERED!'), findsNothing);
+    expect(find.text('Alarm Thresholds'), findsOneWidget);
+
+    controller.dispose();
+  });
+
+  // Gene - Dec, 26, 2026: verify compact 4-tab popover switches cleanly across Monitor, Alarms, Insights, and Settings without overflow
+  testWidgets('Compact popover (440x680) renders 4 tabs cleanly without overflow', (tester) async {
+    tester.view.physicalSize = const Size(440, 680);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    SharedPreferences.setMockInitialValues({});
+    final controller = BatteryAlarmController(
+      alarmService: MockAlarmService(),
+      settingsService: SettingsService(),
+    );
+    await controller.init();
+    controller.evaluateBattery(const BatteryInfo(
+      percentage: 83,
+      isCharging: false,
+      source: PowerSource.battery,
+      timeRemaining: '5:10',
+      powerWatts: -10.5,
+      healthPercent: 95,
     ));
 
     await tester.pumpWidget(
@@ -71,48 +161,28 @@ void main() {
         ),
       ),
     );
-
     await tester.pumpAndSettle();
 
-    // Verify battery gauge rendering
-    expect(find.text('75%'), findsOneWidget);
-    expect(find.textContaining('Discharging'), findsWidgets);
+    expect(find.text('Monitor'), findsOneWidget);
+    expect(find.text('Alarms'), findsOneWidget);
+    expect(find.text('Insights'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('83%'), findsOneWidget);
 
-    // Verify threshold list
-    expect(find.text('Alarm Thresholds'), findsOneWidget);
-    expect(find.text('Add Threshold'), findsOneWidget);
-
-    // Verify alarm controls
-    expect(find.text('Alarm Sound & Volume'), findsOneWidget);
-    expect(find.text('Test Alarm'), findsOneWidget);
-
-    // Verify no ringing banner when idle
-    expect(find.text('BATTERY ALARM TRIGGERED!'), findsNothing);
-
-    // Now simulate battery dropping to 20%
-    controller.evaluateBattery(const BatteryInfo(
-      percentage: 20,
-      isCharging: false,
-      source: PowerSource.battery,
-    ));
-
-    // The takeover pulses forever, so pump a frame instead of settling.
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-
-    // Verify the alarm takeover replaces the dashboard.
-    expect(find.text('BATTERY ALARM TRIGGERED!'), findsOneWidget);
-    expect(find.text('Snooze (5m)'), findsOneWidget);
-    expect(find.text('Dismiss'), findsOneWidget);
-    expect(find.text('20%'), findsOneWidget);
-    expect(find.text('Alarm Thresholds'), findsNothing);
-    expect(find.text('Alarm Sound & Volume'), findsNothing);
-
-    // Dismiss returns to the normal dashboard.
-    await tester.tap(find.text('Dismiss'));
+    await tester.tap(find.text('Alarms'));
     await tester.pumpAndSettle();
-    expect(find.text('BATTERY ALARM TRIGGERED!'), findsNothing);
     expect(find.text('Alarm Thresholds'), findsOneWidget);
+
+    await tester.tap(find.text('Insights'));
+    await tester.pumpAndSettle();
+    expect(find.text('24-Hour Battery & Power'), findsOneWidget);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Quiet Hours'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    controller.dispose();
   });
 
   testWidgets('Snoozed alarm shows the dashboard with a snooze banner', (tester) async {
@@ -142,6 +212,8 @@ void main() {
     expect(find.text('Alarm Snoozed (5m)'), findsOneWidget);
     expect(find.text('Alarm Thresholds'), findsOneWidget);
     expect(find.text('BATTERY ALARM TRIGGERED!'), findsNothing);
+
+    controller.dispose();
   });
 
   testWidgets('Menu bar footnote renders and is wrapped in Flexible to prevent overflow', (tester) async {
@@ -159,8 +231,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Gene - Nov, 24, 2026: Match platform-specific tray label ('Lives in system tray' on Windows, 'Lives in menu bar' elsewhere). Preserved previous finder below.
-    // final footnoteFinder = find.textContaining('Lives in menu bar');
     final footnoteFinder = find.textContaining(
       Platform.isWindows ? 'Lives in system tray' : 'Lives in menu bar',
     );
@@ -169,39 +239,8 @@ void main() {
       find.ancestor(of: footnoteFinder, matching: find.byType(Flexible)),
       findsOneWidget,
     );
-  });
 
-  testWidgets('Footnote Row does not overflow at 356px width', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Center(
-            child: SizedBox(
-              width: 356,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const ExcludeSemantics(
-                    child: Icon(Icons.coffee_rounded, size: 13),
-                  ),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      'Lives in menu bar • Closing window keeps monitoring active',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 10.5),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(tester.takeException(), isNull);
+    controller.dispose();
   });
 
   testWidgets('Theme toggle button toggles controller theme mode', (tester) async {
@@ -222,20 +261,20 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Default is light
     expect(controller.themeMode, equals(ThemeMode.light));
 
-    // Find theme toggle button and tap
-    final themeToggleFinder = find.byTooltip('Switch to dark mode (Dark Roast)');
+    // Gene - Dec, 26, 2026: updated tooltip assertion for Precision Instrument theme toggle
+    final themeToggleFinder = find.byTooltip('Switch to dark mode');
     expect(themeToggleFinder, findsOneWidget);
 
     await tester.tap(themeToggleFinder);
     await tester.pumpAndSettle();
 
     expect(controller.themeMode, equals(ThemeMode.dark));
+    controller.dispose();
   });
 
-  testWidgets('DashboardScreen measures content height and informs TrayWindowService', (tester) async {
+  testWidgets('Expand toggle switches controller expandedWindowMode', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final controller = BatteryAlarmController(
       alarmService: MockAlarmService(),
@@ -243,6 +282,7 @@ void main() {
     );
     await controller.init();
     final fakeTray = FakeTrayWindowService();
+    controller.onWindowModeChanged = (expanded) => fakeTray.setWindowMode(expanded);
 
     await tester.pumpWidget(
       MaterialApp(
@@ -255,12 +295,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(fakeTray.reportedHeight, isNotNull);
-    // Content height including all widgets is well above 400px
-    expect(fakeTray.reportedHeight!, greaterThan(400.0));
+    await tester.tap(find.byTooltip('Expand to 2-column cockpit'));
+    await tester.pumpAndSettle();
+
+    expect(controller.expandedWindowMode, isTrue);
+    expect(fakeTray.lastExpandedMode, isTrue);
+
+    controller.dispose();
   });
 
-  testWidgets('Repeat count dropdown updates controller repeatCount', (tester) async {
+  testWidgets('Repeat count dropdown updates controller repeatCount in Settings tab', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final controller = BatteryAlarmController(
       alarmService: MockAlarmService(),
@@ -276,6 +320,9 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
 
     expect(controller.repeatCount, equals(3));
@@ -291,9 +338,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(controller.repeatCount, equals(5));
+    controller.dispose();
   });
 
-  // Gene - Nov, 24, 2026: Regression test verifying the manual 'Batterie is Up to Date' banner closes immediately when tapping Dismiss (X).
   testWidgets('Tapping X closes the Batterie is Up to Date banner in DashboardScreen', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final controller = BatteryAlarmController(

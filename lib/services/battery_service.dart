@@ -3,30 +3,74 @@ import 'dart:io';
 import 'package:battery_plus/battery_plus.dart' as bp;
 import 'package:flutter/foundation.dart';
 import '../models/battery_info.dart';
+// Gene - Dec, 26, 2026: query first-party native channel for zero-spawn telemetry and power/wake events
+import 'native_platform_service.dart';
 
 class BatteryService {
   final bp.Battery _batteryPlugin;
+  final NativePlatformService _nativePlatform;
+  final String? Function(BatteryInfo info)? _fallbackEtaEstimator;
   Timer? _timer;
   // Gene - Nov, 24, 2026: Store OS battery state StreamSubscription so dispose() can cancel it cleanly.
   StreamSubscription<bp.BatteryState>? _stateSubscription;
+  StreamSubscription<NativeEvent>? _nativeEventSubscription;
   final _controller = StreamController<BatteryInfo>.broadcast();
+  final _wakeController = StreamController<void>.broadcast();
   BatteryInfo _lastKnown = const BatteryInfo(
     percentage: 100,
     isCharging: true,
     source: PowerSource.ac,
   );
   bool _isDisposed = false;
+  bool _isSleeping = false;
 
-  BatteryService({bp.Battery? batteryPlugin})
-      : _batteryPlugin = batteryPlugin ?? bp.Battery() {
-    _init();
+  // Gene - Dec, 26, 2026: inject NativePlatformService and optional EWMA ETA estimator, keeping default constructor compatible
+  // BatteryService({bp.Battery? batteryPlugin})
+  //     : _batteryPlugin = batteryPlugin ?? bp.Battery() {
+  //   _init();
+  // }
+  BatteryService({
+    bp.Battery? batteryPlugin,
+    NativePlatformService? nativePlatform,
+    String? Function(BatteryInfo info)? fallbackEtaEstimator,
+    bool autoStart = true,
+  })  : _batteryPlugin = batteryPlugin ?? bp.Battery(),
+        _nativePlatform = nativePlatform ?? NativePlatformService(),
+        _fallbackEtaEstimator = fallbackEtaEstimator {
+    if (autoStart) {
+      _init();
+    }
   }
 
   BatteryInfo get currentInfo => _lastKnown;
   Stream<BatteryInfo> get onBatteryChanged => _controller.stream;
+  Stream<void> get onSystemWake => _wakeController.stream;
 
   void _init() {
-    // Listen for OS battery state transitions (plug/unplug)
+    // Subscribe to first-party OS power and sleep/wake events.
+    _nativeEventSubscription = _nativePlatform.events.listen((event) {
+      switch (event.type) {
+        case NativeEventType.powerChanged:
+          fetchBatteryInfo().then((_) => _scheduleNextPoll());
+          break;
+        case NativeEventType.systemSleep:
+          _isSleeping = true;
+          _timer?.cancel();
+          break;
+        case NativeEventType.systemWake:
+          _isSleeping = false;
+          if (!_wakeController.isClosed) {
+            _wakeController.add(null);
+          }
+          fetchBatteryInfo().then((_) => _scheduleNextPoll());
+          break;
+        case NativeEventType.secondInstance:
+        case NativeEventType.unknown:
+          break;
+      }
+    });
+
+    // Listen for OS battery state transitions (plug/unplug) as fallback
     try {
       // Gene - Nov, 24, 2026: Capture subscription handle for cleanup in dispose(). Preserved uncaptured listen call below.
       // _batteryPlugin.onBatteryStateChanged.listen(
@@ -49,10 +93,16 @@ class BatteryService {
 
   void _scheduleNextPoll() {
     _timer?.cancel();
-    if (_isDisposed) return;
+    if (_isDisposed || _isSleeping) return;
 
-    // Adaptive interval: 5 seconds if discharging, 20 seconds if on AC
-    final duration = _lastKnown.isDischarging
+    // Gene - Dec, 26, 2026: poll every 5s when discharging or actively charging, 20s when full/idle or on desktop AC
+    // final duration = _lastKnown.isDischarging
+    //     ? const Duration(seconds: 5)
+    //     : const Duration(seconds: 20);
+    final activelyMoving = _lastKnown.hasBattery &&
+        (_lastKnown.isDischarging ||
+            (_lastKnown.isCharging && !_lastKnown.isFullyCharged && _lastKnown.percentage < 100));
+    final duration = activelyMoving
         ? const Duration(seconds: 5)
         : const Duration(seconds: 20);
 
@@ -63,16 +113,39 @@ class BatteryService {
   }
 
   Future<BatteryInfo> fetchBatteryInfo() async {
-    BatteryInfo? info;
+    // Gene - Dec, 26, 2026: prefer zero-spawn native IOKit/Win32 bridge before falling back to shell or battery_plus
+    // BatteryInfo? info;
+    //
+    // if (Platform.isMacOS) {
+    //   info = await _getMacOsBatteryInfo();
+    // } else if (Platform.isWindows) {
+    //   info = await _getWindowsBatteryInfo();
+    // }
+    //
+    // // Fallback to battery_plus plugin
+    // info ??= await _getPluginBatteryInfo();
+    BatteryInfo? info = await _nativePlatform.getBatteryTelemetry();
 
-    if (Platform.isMacOS) {
-      info = await _getMacOsBatteryInfo();
-    } else if (Platform.isWindows) {
-      info = await _getWindowsBatteryInfo();
+    if (info == null) {
+      if (Platform.isMacOS) {
+        info = await _getMacOsBatteryInfo();
+      } else if (Platform.isWindows) {
+        info = await _getWindowsBatteryInfo();
+      }
     }
 
     // Fallback to battery_plus plugin
     info ??= await _getPluginBatteryInfo();
+
+    // Fill in smoothed ETA when OS reports calculating/missing
+    if (info.hasBattery &&
+        (info.timeRemaining == null || info.timeRemaining!.isEmpty) &&
+        _fallbackEtaEstimator != null) {
+      final estimated = _fallbackEtaEstimator(info);
+      if (estimated != null && estimated.isNotEmpty) {
+        info = info.copyWith(timeRemaining: estimated);
+      }
+    }
 
     _lastKnown = info;
     if (!_controller.isClosed) {
@@ -146,7 +219,19 @@ class BatteryService {
     if (output.trim().isEmpty) return null;
 
     final percentMatch = RegExp(r'(\d+)%').firstMatch(output);
-    if (percentMatch == null) return null;
+    if (percentMatch == null) {
+      // Desktop Mac with AC Power and no InternalBattery line
+      if (output.toLowerCase().contains('ac power') &&
+          !output.toLowerCase().contains('battery')) {
+        return const BatteryInfo(
+          percentage: 100,
+          isCharging: true,
+          source: PowerSource.ac,
+          hasBattery: false,
+        );
+      }
+      return null;
+    }
     final percentage = int.tryParse(percentMatch.group(1) ?? '') ?? 100;
 
     final lower = output.toLowerCase();
@@ -161,6 +246,7 @@ class BatteryService {
     return BatteryInfo(
       percentage: percentage,
       isCharging: isCharging,
+      isFullyCharged: lower.contains('charged') && !lower.contains('discharging'),
       source: isAc ? PowerSource.ac : PowerSource.battery,
       timeRemaining: remaining,
     );
@@ -182,6 +268,7 @@ class BatteryService {
     return BatteryInfo(
       percentage: percentage,
       isCharging: isCharging,
+      isFullyCharged: statusCode == 3,
       source: isCharging ? PowerSource.ac : PowerSource.battery,
     );
   }
@@ -192,10 +279,13 @@ class BatteryService {
   //   _timer?.cancel();
   //   _controller.close();
   // }
+  // Gene - Dec, 26, 2026: cancel native event stream and wake controller on dispose
   void dispose() {
     _isDisposed = true;
     _timer?.cancel();
     _stateSubscription?.cancel();
+    _nativeEventSubscription?.cancel();
     _controller.close();
+    _wakeController.close();
   }
 }

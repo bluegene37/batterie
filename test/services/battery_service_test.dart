@@ -62,5 +62,14 @@ BatteryStatus            : 2
       expect(chargingInfo.isCharging, isTrue);
       expect(chargingInfo.source, equals(PowerSource.ac));
     });
+
+    // Gene - Dec, 26, 2026: verify desktop Mac detection in pmset fallback
+    test('Detects desktop AC machine with no battery in pmset output', () {
+      const desktopPmset = "Now drawing from 'AC Power'\n";
+      final info = BatteryService.parsePmsetOutput(desktopPmset);
+      expect(info, isNotNull);
+      expect(info!.hasBattery, isFalse);
+      expect(info.isDischarging, isFalse);
+    });
   });
 }

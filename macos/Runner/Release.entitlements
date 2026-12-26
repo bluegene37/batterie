@@ -2,8 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Gene - Dec, 26, 2026: disable App Sandbox for direct Developer ID / Apple notarized releases so self-update and shell triggers work -->
+	<!-- <key>com.apple.security.app-sandbox</key>
+	<true/> -->
 	<key>com.apple.security.app-sandbox</key>
-	<true/>
+	<false/>
 	<key>com.apple.security.files.user-selected.read-only</key>
 	<true/>
 	<!-- Gene - Oct 16, 2026: Added music, downloads, and user-selected read-write entitlements to allow playing custom audio from Music and Downloads within macOS App Sandbox -->

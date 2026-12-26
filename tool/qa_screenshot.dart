@@ -19,23 +19,35 @@ Future<void> main(List<String> args) async {
   );
 
   try {
-    // 1. Dark Mode Screenshot
-    stdout.writeln('Switching to Dark Mode...');
-    await driver.requestData('dark');
-    await Future.delayed(const Duration(milliseconds: 1000));
-    final darkBytes = await driver.screenshot();
-    final darkPath = '$outDir/batterie_dark.png';
-    await File(darkPath).writeAsBytes(darkBytes);
-    stdout.writeln('Wrote dark mode screenshot to $darkPath (${darkBytes.length} bytes)');
+    // Gene - Dec, 26, 2026: capture both compact popover and expanded cockpit screenshots in light and dark themes
+    Future<void> snap(String fileName) async {
+      try {
+        await driver.waitUntilNoTransientCallbacks(
+          timeout: const Duration(seconds: 2),
+        );
+      } catch (_) {
+        // Proceed after fixed settle delay if an ambient animation stays active.
+      }
+      await Future.delayed(const Duration(milliseconds: 700));
+      final bytes = await driver.screenshot();
+      final outPath = '$outDir/$fileName';
+      await File(outPath).writeAsBytes(bytes);
+      stdout.writeln('Wrote $outPath (${bytes.length} bytes)');
+    }
 
-    // 2. Light Mode Screenshot
-    stdout.writeln('Switching to Light Mode...');
+    await driver.requestData('compact');
     await driver.requestData('light');
-    await Future.delayed(const Duration(milliseconds: 1000));
-    final lightBytes = await driver.screenshot();
-    final lightPath = '$outDir/batterie_light.png';
-    await File(lightPath).writeAsBytes(lightBytes);
-    stdout.writeln('Wrote light mode screenshot to $lightPath (${lightBytes.length} bytes)');
+    await snap('batterie_light.png');
+
+    await driver.requestData('dark');
+    await snap('batterie_dark.png');
+
+    await driver.requestData('cockpit');
+    await driver.requestData('light');
+    await snap('batterie_cockpit_light.png');
+
+    await driver.requestData('dark');
+    await snap('batterie_cockpit_dark.png');
   } finally {
     await driver.close();
   }

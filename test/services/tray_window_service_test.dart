@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:batterie/models/battery_info.dart';
+import 'package:batterie/models/quiet_hours_config.dart';
 import 'package:batterie/services/tray_window_service.dart';
 
 void main() {
@@ -193,6 +194,36 @@ void main() {
       await service.bringToFront();
       expect(findCall(windowCalls, 'show'), isNotNull);
       expect(findCall(windowCalls, 'focus'), isNotNull);
+    });
+
+    // Gene - Dec, 26, 2026: verify macOS menu bar display formatting across all modes and ringing override
+    test('formatMenuBarTitle respects MenuBarDisplayMode and ringing override', () {
+      const info = BatteryInfo(
+        percentage: 74,
+        isCharging: false,
+        timeRemaining: '3:45',
+        powerWatts: -11.2,
+      );
+      expect(
+        TrayWindowService.formatMenuBarTitle(info, MenuBarDisplayMode.iconOnly, isRinging: false),
+        equals(''),
+      );
+      expect(
+        TrayWindowService.formatMenuBarTitle(info, MenuBarDisplayMode.percentage, isRinging: false),
+        equals('74%'),
+      );
+      expect(
+        TrayWindowService.formatMenuBarTitle(info, MenuBarDisplayMode.percentageAndTime, isRinging: false),
+        equals('74% · 3:45'),
+      );
+      expect(
+        TrayWindowService.formatMenuBarTitle(info, MenuBarDisplayMode.percentageAndWatts, isRinging: false),
+        equals('74% · -11.2 W'),
+      );
+      expect(
+        TrayWindowService.formatMenuBarTitle(info, MenuBarDisplayMode.percentageAndWatts, isRinging: true),
+        equals('⚠ 74%'),
+      );
     });
   });
 }

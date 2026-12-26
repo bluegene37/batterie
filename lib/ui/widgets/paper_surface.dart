@@ -56,6 +56,31 @@ class PaperSurface extends StatelessWidget {
   //     child: child,
   //   );
   // }
+  // Gene - Dec, 26, 2026: crisp Precision Instrument card plate with clean 1px border and soft depth
+  // @override
+  // Widget build(BuildContext context) {
+  //   final scheme = Theme.of(context).colorScheme;
+  //   final isDark = scheme.brightness == Brightness.dark;
+  //
+  //   return Container(
+  //     margin: margin,
+  //     decoration: BoxDecoration(
+  //       color: surfaceColor ?? scheme.surface,
+  //       borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+  //       border: Border.all(
+  //         color: borderColor ?? (isDark ? Colors.white.withValues(alpha: 0.04) : Colors.white.withValues(alpha: 0.65)),
+  //         width: 0.9,
+  //       ),
+  //       boxShadow: NeumorphicTheme.raisedShadows(
+  //         context,
+  //         distance: isDark ? 5.0 : 6.0,
+  //         blur: isDark ? 10.0 : 12.0,
+  //       ),
+  //     ),
+  //     padding: padding,
+  //     child: child,
+  //   );
+  // }
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -67,13 +92,13 @@ class PaperSurface extends StatelessWidget {
         color: surfaceColor ?? scheme.surface,
         borderRadius: BorderRadius.circular(AppTheme.cardRadius),
         border: Border.all(
-          color: borderColor ?? (isDark ? Colors.white.withValues(alpha: 0.04) : Colors.white.withValues(alpha: 0.65)),
-          width: 0.9,
+          color: borderColor ?? scheme.outline,
+          width: 1.0,
         ),
         boxShadow: NeumorphicTheme.raisedShadows(
           context,
-          distance: isDark ? 5.0 : 6.0,
-          blur: isDark ? 10.0 : 12.0,
+          distance: isDark ? 4.0 : 3.0,
+          blur: isDark ? 14.0 : 10.0,
         ),
       ),
       padding: padding,

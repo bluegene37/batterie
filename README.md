@@ -1,149 +1,121 @@
-# 🔋 Battery Alarm Monitor
+# Batterie
 
 <p align="center">
-  <img src="assets/icons/app_logo.png" alt="Battery Alarm Logo" width="128" height="128" />
+  <img src="assets/icons/app_logo.png" alt="Batterie Logo" width="128" height="128" />
 </p>
 
 <p align="center">
-  <b>A lightweight, fast, and unmissable battery alarm desktop app for macOS & Windows.</b><br>
-  Never let your laptop die unexpectedly again.
+  <b>Native desktop battery monitor, bidirectional alarm system, and power insights utility for macOS and Windows.</b><br>
+  Protect battery health at 80% and never let your laptop die unexpectedly again.
 </p>
 
 ---
 
-## ⚡ Highlights
+## Highlights (v2.0)
 
-* **Real-Time Battery Tracking**: Monitors battery percentage, discharging state, and power source with zero-latency native OS integration (`pmset -g batt` on macOS, CIM/WMI on Windows).
-* **Multiple Customizable Thresholds**: Define as many percentage triggers as you need (e.g. 20% Warning, 10% Critical, 5% Emergency). Toggle, edit, or delete them anytime.
-* **Loud Looping Alarm Engine**:
-  * Bundled synthesized loud alarm presets:
-    * 🚨 **Urgent Siren**: Fast oscillating loud alarm
-    * ⏰ **Digital Alarm**: High-frequency rapid beeps
-    * 🔔 **Alert Bell**: Sharp repeating acoustic warning
-  * **Custom Audio File Picker**: Load your own `.mp3`, `.wav`, `.m4a`, or `.ogg` audio files.
-  * Dedicated in-app **Volume Slider** (0% to 100%) and **Test Alarm** button.
-* **Smart Auto-Disarm on Plug-in**: The moment you plug your charger into AC power, the alarm automatically silences itself.
-* **Snooze & Dismiss Controls**:
-  * **Snooze**: Temporarily silence the alarm for 2, 5, 10, or 15 minutes.
-  * **Dismiss**: Silences current percentage level with anti-flapping protection (will only ring again if battery drops into a lower threshold or recharges and drains again).
-* **Menu Bar & System Tray Integration**:
-  * Minimizes cleanly to the macOS menu bar or Windows system tray.
-  * Shows live battery status tooltip in the tray.
-  * Closing the window keeps monitoring active in the background.
-  * **Alarm takeover**: when a threshold fires, the window jumps to the front on every Space (even over full-screen apps), stays on top, and the whole window becomes a pulsing red alarm screen with the live percentage and big Snooze / Dismiss buttons. Everything returns to normal the moment the alarm stops.
-  * **Menu bar & Dock signals**: while ringing, the menu bar shows `⚠ 12%` next to the tray icon and the Dock icon gets a badge, so the alarm is visible even when the window is hidden.
-  * **Per-threshold sounds**: every threshold picks its own preset or custom audio file, with a Preview button right in the Add / Edit dialog.
-* **Adaptive Power-Saving**: Checks every 5 seconds while on battery, and automatically throttles to 20 seconds when connected to AC power (<0.1% CPU usage).
+* **Zero-Spawn Native Hardware Telemetry**: Reads live battery percentage, charging state, real-time power flow (Watts), adapter wattage, battery health (max vs design capacity), cycle count, pack temperature, voltage/current, and time remaining directly through macOS IOKit (`AppleSmartBattery`) and Windows Win32 (`GetSystemPowerStatus` + `IOCTL_BATTERY`). No background PowerShell or `pmset` polling loops.
+* **Instant OS Power & Sleep/Wake Events**: Event-driven updates via `IOPSNotificationCreateRunLoopSource` / `NSWorkspace` (macOS) and `WM_POWERBROADCAST` (Windows), with automatic single-instance window focus and desktop no-battery detection.
+* **Bidirectional & Thermal Alarm Engine**:
+  * **Low Battery rules**: ring when draining to or below a target percentage (auto-disarms on plug-in).
+  * **Charge Limit rules**: remind you to unplug at 80% or 90% to protect lithium-ion longevity (auto-disarms on unplug).
+  * **Thermal Warning rules**: alert when pack temperature rises above a Celsius limit (auto-clears after cooling down).
+  * **Per-Rule Urgency**: choose full-window pulsing **Takeover**, non-intrusive **Gentle** chime + OS notification, or **Visual** only.
+  * **Critical-Override Snooze & Per-Rule Hysteresis**: snoozing a 20% warning never suppresses a 10% or 5% emergency, with an exact live `MM:SS` snooze countdown.
+* **Meeting Mode & Quiet Hours**: Pause alarms for 30m, 1h, 2h, or until unplugged from the header or tray, or schedule nightly Quiet Hours (*Visual only* or *Allow <= 10% critical*).
+* **Audio Engine & Mute Safeguard**:
+  * Six built-in alarm and chime presets: **Urgent Siren**, **Digital Alarm**, **Alert Bell**, **Gentle Chime**, **Sonar Pulse**, and **Emergency Klaxon**, plus custom `.mp3`, `.wav`, `.m4a`, `.aac`, `.aif`, and `.aiff` audio files.
+  * Optional 15-second progressive volume ramp per rule.
+  * System audio mute detection with an opt-in override that boosts system volume during critical takeovers and restores your prior mute/volume level automatically when silenced.
+* **Opt-In Power Automation**: Attach HTTP POST JSON webhooks or custom shell commands (with `{{percentage}}`, `{{label}}`, `{{watts}}`, and `{{temp}}` template variables) to individual rules. Shell commands are omitted on Microsoft Store MSIX builds.
+* **24-Hour Power Insights**: Custom-painted interactive 24h Battery % and Wattage trend chart with shaded charging zones, threshold reference lines, hover readouts, session drain-rate analytics, and a 100-entry activity log.
+* **Adaptive Dual-Mode Cockpit**: Opens as a compact `440 x 680` 4-tab popover (`Monitor`, `Alarms`, `Insights`, `Settings`) and expands in one click to a resizable `840 x 620` two-column live cockpit.
+* **Menu Bar, System Tray & Launch at Login**: Configurable macOS menu bar readout (`Icon only`, `83%`, `83% · 4:12`, or `83% · -12W`), quick Snooze/Dismiss/Meeting Mode actions in the tray menu, native Launch at Login (`SMAppService` on macOS, Startup Registry on Windows), and zero-secrets JSON settings export/import.
+* **Verified Auto-Updates**: Checks GitHub Releases, verifies SHA-256 digests (`SHA256SUMS.txt`), swaps bundles with rollback on failure, and routes Microsoft Store MSIX installs to Microsoft Store updates.
 
 ---
 
-## 📸 Screenshots & Architecture
+## Architecture
 
-```
+```text
 lib/
-├── main.dart                          # App entry point, desktop window & tray wiring
+├── main.dart                          # Entry point, native channel & tray wiring
 ├── models/
-│   ├── battery_info.dart              # Battery level, charging status, power source
-│   ├── threshold_rule.dart            # Threshold rules with JSON serialization
-│   └── alarm_state.dart               # Idle, ringing, and snoozed states
+│   ├── battery_info.dart              # Extended hardware telemetry & desktop detection
+│   ├── threshold_rule.dart            # Low/high/thermal rules, urgency, automation hooks
+│   ├── alarm_state.dart               # Idle, ringing, gentleAlert, snoozed states
+│   ├── quiet_hours_config.dart        # Quiet Hours, Meeting Mode pause, menu bar modes
+│   ├── power_history.dart             # 24h power samples, activity log, session metrics
+│   ├── rule_presets.dart              # Balanced, Longevity 20-80%, Travel profiles
+│   └── update_info.dart               # GitHub release & SHA256SUMS asset parsing
 ├── services/
-│   ├── battery_service.dart           # Battery monitor with native OS fallbacks
-│   ├── alarm_service.dart             # Low-latency looping audio player & volume
-│   ├── tray_window_service.dart       # System tray & window focus management
-│   └── settings_service.dart          # Local settings persistence (SharedPreferences)
+│   ├── native_platform_service.dart   # First-party com.batterie/native bridge
+│   ├── battery_service.dart           # Native telemetry + EWMA ETA + shell fallback
+│   ├── alarm_engine.dart              # Pure-Dart rule evaluation & hysteresis engine
+│   ├── alarm_service.dart             # 6 presets, custom audio, volume ramp, mute override
+│   ├── power_history_service.dart     # Rolling 24h ring buffer & drain-rate analytics
+│   ├── automation_service.dart        # Webhook POST & shell command runner
+│   ├── settings_service.dart          # Preferences persistence & zero-secrets backup
+│   ├── tray_window_service.dart       # Dual-mode window, menu bar title, tray menu
+│   └── update_service.dart            # SHA-256 verified updater with rollback
 ├── controllers/
-│   └── battery_alarm_controller.dart  # Central reactive state controller
+│   └── battery_alarm_controller.dart  # Reactive app controller
+├── theme/
+│   └── app_theme.dart                 # Precision Instrument Frost (light) & Obsidian (dark)
 └── ui/
-    ├── dashboard_screen.dart          # Desktop dashboard screen
+    ├── dashboard_screen.dart          # Adaptive compact popover & 2-column cockpit
     └── widgets/
-        ├── battery_gauge.dart         # Real-time battery indicator
-        ├── active_alarm_banner.dart   # Snoozed-state banner with Dismiss
-        ├── alarm_takeover.dart        # Full-window pulsing alarm screen while ringing
-        ├── threshold_list.dart        # Add/edit/delete/toggle threshold cards
-        └── audio_settings_card.dart   # Preset selector, file picker, volume slider
+        ├── battery_gauge.dart         # Hero battery bar with plotted threshold ticks
+        ├── telemetry_strip.dart       # Health, cycles, temperature, voltage/current tiles
+        ├── power_history_chart.dart   # Custom-painted 24h % & Watts chart
+        ├── insights_panel.dart        # Chart, session drain stats, and activity log
+        ├── threshold_list.dart        # Low/high/thermal rule list, presets, editor
+        ├── settings_panel.dart        # Audio, Quiet Hours, menu bar, startup, backup
+        ├── audio_settings_card.dart   # Sound presets, volume, snooze, repeat, updates
+        ├── active_alarm_banner.dart   # Live snooze countdown, gentle alerts, pause, mute
+        ├── alarm_takeover.dart        # Full-window pulsing alarm screen
+        └── update_banner.dart         # In-app update progress & action banner
 ```
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
 
 ### Prerequisites
 
-* [Flutter SDK](https://docs.flutter.dev/get-started/install) (3.47.2+ recommended)
-* **macOS**: Xcode 15+ (for macOS desktop builds)
+* [Flutter SDK](https://docs.flutter.dev/get-started/install) (3.47.2+)
+* **macOS**: Xcode 15+ (macOS 13+ recommended for `SMAppService` Launch at Login)
 * **Windows**: Visual Studio 2022 with Desktop development with C++ workload
 
-### 1. Clone & Install Dependencies
+### Run Locally
 
 ```bash
-cd batterie
 flutter pub get
-```
 
-### 2. Run the App
-
-#### On macOS:
-```bash
+# macOS
 flutter run -d macos
-```
 
-#### On Windows:
-```bash
+# Windows
 flutter run -d windows
 ```
 
----
-
-## 🛠️ Building Release Binaries
-
-### macOS App Bundle
-
-To compile an optimized native macOS application:
-```bash
-xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner -configuration Release -destination 'platform=macOS' build
-```
-The compiled bundle will be available under:
-```
-build/macos/Build/Products/Release/batterie.app
-```
-
-### Windows Executable
+### Build Release Binaries
 
 ```bash
+# macOS
+flutter build macos --release
+
+# Windows
 flutter build windows --release
 ```
-The compiled executable and dependencies will be located in:
-```
-build/windows/x64/runner/Release/
-```
 
----
-
-## 🧪 Testing
-
-The project has full automated test coverage for domain models, parsers, audio path resolution, settings persistence, hysteresis controller logic, and UI widgets:
+### Analyze & Test
 
 ```bash
-# Run static analysis
-flutter analyze
-
-# Run all automated tests
+flutter analyze --no-fatal-infos
 flutter test
 ```
 
 ---
 
-## ⚙️ Configuration & Behavior
-
-| Feature | Description | Default |
-| :--- | :--- | :--- |
-| **Default Thresholds** | Percentage triggers that sound the alarm | `20% Warning`, `10% Critical` |
-| **Default Alarm Sound** | Preset sound used when an alarm triggers | `Urgent Siren` |
-| **Default Volume** | Audio volume level for alarm playback | `100%` |
-| **Snooze Duration** | Duration to silence alarm before re-ringing | `5 minutes` |
-| **Close Window** | Minimizes app to tray / menu bar to keep background monitoring active | Enabled |
-
----
-
-## 📄 License
+## License
 This project is open source and available under the [MIT License](LICENSE).

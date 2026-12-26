@@ -21,12 +21,26 @@ class MockAlarmService extends AlarmService {
   @override
   bool get isRinging => alarmStarted && !alarmStopped;
 
+  // Gene - Dec, 26, 2026: match new escalateVolume and overrideSystemMute optional params on AlarmService.startAlarm
+  // @override
+  // Future<void> startAlarm({
+  //   required String soundType,
+  //   String? customPath,
+  //   double volume = 1.0,
+  //   int repeatCount = 0,
+  //   VoidCallback? onComplete,
+  // }) async {
+  bool? lastEscalateVolume;
+  bool? lastOverrideSystemMute;
+
   @override
   Future<void> startAlarm({
     required String soundType,
     String? customPath,
     double volume = 1.0,
     int repeatCount = 0,
+    bool escalateVolume = false,
+    bool overrideSystemMute = false,
     VoidCallback? onComplete,
   }) async {
     alarmStarted = true;
@@ -35,6 +49,8 @@ class MockAlarmService extends AlarmService {
     lastCustomPath = customPath;
     lastVolume = volume;
     lastRepeatCount = repeatCount;
+    lastEscalateVolume = escalateVolume;
+    lastOverrideSystemMute = overrideSystemMute;
     lastOnComplete = onComplete;
   }
 
