@@ -20,6 +20,8 @@ class PowerHistoryService {
   final List<AlarmLogEntry> _events = [];
   Timer? _flushTimer;
   bool _dirty = false;
+  // Gene - Dec, 26, 2026: track active disk write so awaiting flush() waits for in-flight writes to finish
+  Future<void>? _activeFlush;
 
   PowerHistoryService({
     DateTime Function()? clock,
@@ -256,12 +258,58 @@ class PowerHistoryService {
     });
   }
 
+  // Future<void> flush() async {
+  //   _flushTimer?.cancel();
+  //   _flushTimer = null;
+  //   if (!_dirty) return;
+  //   _dirty = false;
+  //
+  //   final file = await _resolveStorageFile();
+  //   if (file == null) return;
+  //
+  //   try {
+  //     if (!file.parent.existsSync()) {
+  //       await file.parent.create(recursive: true);
+  //     }
+  //     final payload = jsonEncode({
+  //       'schemaVersion': 1,
+  //       'samples': _samples.map((s) => s.toJson()).toList(),
+  //       'events': _events.map((e) => e.toJson()).toList(),
+  //     });
+  //     await file.writeAsString(payload);
+  //   } catch (e) {
+  //     debugPrint('PowerHistoryService flush error: $e');
+  //   }
+  // }
+
+  // Gene - Dec, 26, 2026: serialize flushes so callers awaiting flush() wait for any write started by recordEvent()
   Future<void> flush() async {
     _flushTimer?.cancel();
     _flushTimer = null;
+
+    while (_activeFlush != null) {
+      await _activeFlush;
+      if (!_dirty) return;
+    }
     if (!_dirty) return;
     _dirty = false;
 
+    final future = _writeToDisk();
+    _activeFlush = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_activeFlush, future)) {
+        _activeFlush = null;
+      }
+    }
+
+    if (_dirty) {
+      await flush();
+    }
+  }
+
+  Future<void> _writeToDisk() async {
     final file = await _resolveStorageFile();
     if (file == null) return;
 
